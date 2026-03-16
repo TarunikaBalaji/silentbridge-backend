@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SilentBridge — Real-time Sign Language Interpreter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ─── DESIGN SYSTEM ─────────────────────────────── */
+:root {
+  --bg:        #05080d;
+  --surface:   #0a0f18;
+  --surface2:  #0f1623;
+  --surface3:  #141d2e;
+  --border:    rgba(120,180,255,0.07);
+  --border2:   rgba(120,180,255,0.14);
+  --border3:   rgba(120,180,255,0.22);
+  --green:     #00e5a0;
+  --green-dim: rgba(0,229,160,0.12);
+  --blue:      #3b9eff;
+  --blue-dim:  rgba(59,158,255,0.1);
+  --purple:    #9b7fff;
+  --red:       #ff5c6a;
+  --amber:     #ffb347;
+  --text:      #c8dff2;
+  --text2:     #6d8ea8;
+  --text3:     #3a5068;
+  --font: 'Outfit', sans-serif;
+  --mono: 'JetBrains Mono', monospace;
+  --radius: 14px;
+  --radius-sm: 8px;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); overflow: hidden; }
+
+/* Animated background grid */
+body::before {
+  content: '';
+  position: fixed; inset: 0; z-index: 0;
+  background:
+    radial-gradient(ellipse 80% 40% at 20% 10%, rgba(0,229,160,0.04) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 30% at 80% 80%, rgba(59,158,255,0.04) 0%, transparent 60%),
+    linear-gradient(rgba(59,158,255,0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(59,158,255,0.025) 1px, transparent 1px);
+  background-size: auto, auto, 48px 48px, 48px 48px;
+  pointer-events: none;
+}
+
+/* ─── LAYOUT ─────────────────────────────────────── */
+.app { position: relative; z-index: 1; height: 100vh; display: flex; flex-direction: column; }
+
+/* ─── HEADER ─────────────────────────────────────── */
+.header {
+  display: flex; align-items: center; gap: 14px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(5,8,13,0.9);
+  backdrop-filter: blur(16px);
+  flex-shrink: 0;
+}
+
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand-icon {
+  width: 34px; height: 34px; border-radius: 9px;
+  background: linear-gradient(135deg, var(--green), var(--blue));
+  display: flex; align-items: center; justify-content: center;
+  font-size: 17px; flex-shrink: 0;
+  box-shadow: 0 0 16px rgba(0,229,160,0.25);
+}
+.brand-name {
+  font-size: 19px; font-weight: 700; letter-spacing: -0.03em;
+  background: linear-gradient(90deg, var(--green), var(--blue));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+
+.pill {
+  font-size: 10px; font-weight: 600; padding: 3px 10px;
+  border-radius: 20px; letter-spacing: 0.06em; text-transform: uppercase;
+}
+.pill-green  { background: rgba(0,229,160,0.1);  border: 1px solid rgba(0,229,160,0.25); color: var(--green); }
+.pill-blue   { background: rgba(59,158,255,0.1); border: 1px solid rgba(59,158,255,0.25); color: var(--blue); }
+.pill-purple { background: rgba(155,127,255,0.1);border: 1px solid rgba(155,127,255,0.25);color: var(--purple); }
+
+.conn-status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text3); transition: all 0.4s; }
+.dot.connecting { background: var(--amber); animation: pulse-dot 1.2s ease-in-out infinite; }
+.dot.connected  { background: var(--green); box-shadow: 0 0 10px rgba(0,229,160,0.6); }
+.dot.error      { background: var(--red); }
+@keyframes pulse-dot { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.4;transform:scale(0.85)} }
+
+/* ─── CONFIG BANNER ──────────────────────────────── */
+.config-banner {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 24px;
+  background: rgba(255,179,71,0.06);
+  border-bottom: 1px solid rgba(255,179,71,0.18);
+  font-size: 12px; flex-shrink: 0;
+  transition: all 0.3s;
+}
+.config-banner.hidden { display: none; }
+.config-label { color: var(--amber); font-weight: 600; white-space: nowrap; }
+.config-input {
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,179,71,0.25);
+  border-radius: 6px; padding: 5px 11px;
+  font-family: var(--mono); font-size: 11px; color: var(--text);
+  outline: none; transition: border-color 0.2s;
+}
+.config-input:focus { border-color: var(--amber); }
+.config-input::placeholder { color: var(--text3); }
+#inp-backend { flex: 0 0 300px; }
+#inp-apikey  { flex: 1; max-width: 360px; }
+
+/* ─── MAIN GRID ──────────────────────────────────── */
+.main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; overflow: hidden; }
+
+/* ─── PANEL ──────────────────────────────────────── */
+.panel {
+  display: flex; flex-direction: column; gap: 11px;
+  padding: 16px 18px; overflow: hidden;
+}
+.panel-left  { border-right: 1px solid var(--border); }
+.panel-right { background: rgba(59,158,255,0.015); }
+
+.panel-title {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.09em; color: var(--text2);
+}
+.panel-title-bar {
+  width: 3px; height: 14px; border-radius: 2px;
+}
+.bar-green { background: var(--green); box-shadow: 0 0 8px rgba(0,229,160,0.4); }
+.bar-blue  { background: var(--blue);  box-shadow: 0 0 8px rgba(59,158,255,0.4); }
+.panel-hint { font-size: 10px; color: var(--text3); margin-left: auto; font-weight: 400; text-transform: none; letter-spacing: 0; }
+
+/* ─── VIDEO ──────────────────────────────────────── */
+.video-wrap {
+  position: relative; flex-shrink: 0;
+  border-radius: var(--radius); overflow: hidden;
+  background: var(--surface); border: 1px solid var(--border);
+  aspect-ratio: 16/9;
+}
+#webcam { width:100%; height:100%; object-fit:cover; display:block; transform:scaleX(-1); }
+
+.video-empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 8px;
+  background: var(--surface);
+}
+.video-empty.hidden { display: none; }
+.video-empty-icon { font-size: 36px; opacity: 0.2; }
+.video-empty-text { font-size: 12px; color: var(--text3); }
+
+/* Scanning animation */
+.scan-beam {
+  position: absolute; left: 0; right: 0; height: 1px;
+  background: linear-gradient(90deg, transparent 0%, var(--green) 30%, rgba(0,229,160,0.8) 50%, var(--green) 70%, transparent 100%);
+  box-shadow: 0 0 12px rgba(0,229,160,0.6);
+  animation: scan-move 2.5s ease-in-out infinite;
+  opacity: 0; transition: opacity 0.4s;
+}
+.scan-beam.on { opacity: 1; }
+@keyframes scan-move { 0%{top:0%} 100%{top:100%} }
+
+/* Corner brackets */
+.corner { position:absolute; width:18px; height:18px; border-color:var(--green); border-style:solid; opacity:0.5; }
+.corner.tl{top:10px;left:10px;border-width:2px 0 0 2px;border-radius:3px 0 0 0}
+.corner.tr{top:10px;right:10px;border-width:2px 2px 0 0;border-radius:0 3px 0 0}
+.corner.bl{bottom:10px;left:10px;border-width:0 0 2px 2px;border-radius:0 0 0 3px}
+.corner.br{bottom:10px;right:10px;border-width:0 2px 2px 0;border-radius:0 0 3px 0}
+
+/* Live indicator in video */
+.live-badge {
+  position: absolute; top: 10px; right: 10px;
+  background: rgba(0,229,160,0.15); border: 1px solid rgba(0,229,160,0.35);
+  border-radius: 20px; padding: 3px 10px;
+  font-size: 10px; font-weight: 600; color: var(--green); letter-spacing: 0.06em;
+  display: flex; align-items: center; gap: 5px;
+  opacity: 0; transition: opacity 0.4s;
+}
+.live-badge.on { opacity: 1; }
+.live-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--green); animation: pulse-dot 1.2s ease-in-out infinite; }
+
+/* ─── TRANSLATION BOX ────────────────────────────── */
+.trans-box {
+  flex: 1; min-height: 0;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px 18px;
+  display: flex; flex-direction: column; gap: 8px; overflow: hidden;
+}
+.trans-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em; color: var(--text3); }
+.trans-text {
+  font-size: 28px; font-weight: 700; line-height: 1.15;
+  color: var(--text); letter-spacing: -0.03em;
+  flex: 1; display: flex; align-items: center; overflow: hidden;
+  transition: color 0.25s;
+}
+.trans-text.flash { color: var(--green); }
+.trans-footer { display: flex; align-items: center; justify-content: space-between; }
+.speak-ring {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 500; color: var(--green);
+  opacity: 0; transition: opacity 0.25s;
+}
+.speak-ring.on { opacity: 1; }
+.wave { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
+.wave span { width: 2px; background: var(--green); border-radius: 1px; animation: wav 0.65s ease-in-out infinite; }
+.wave span:nth-child(1){animation-delay:0s}
+.wave span:nth-child(2){animation-delay:0.13s}
+.wave span:nth-child(3){animation-delay:0.26s}
+.wave span:nth-child(4){animation-delay:0.13s}
+@keyframes wav { 0%,100%{height:3px} 50%{height:14px} }
+.frame-ctr { font-family: var(--mono); font-size: 10px; color: var(--text3); }
+
+/* ─── CONTROLS ───────────────────────────────────── */
+.ctrl-row { display: flex; gap: 8px; flex-shrink: 0; }
+
+btn, button {
+  padding: 9px 16px; border-radius: var(--radius-sm); border: none;
+  font-family: var(--font); font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: all 0.15s;
+  display: flex; align-items: center; gap: 7px; white-space: nowrap;
+}
+.btn-go {
+  background: linear-gradient(135deg, var(--green), #00c884);
+  color: #031a12; box-shadow: 0 0 20px rgba(0,229,160,0.2);
+}
+.btn-go:hover { filter: brightness(1.1); transform: translateY(-1px); box-shadow: 0 4px 20px rgba(0,229,160,0.35); }
+.btn-go:active { transform: translateY(0); }
+.btn-go:disabled { background: rgba(0,229,160,0.08); color: rgba(0,229,160,0.2); cursor: not-allowed; transform: none; box-shadow: none; }
+
+.btn-stop {
+  background: rgba(255,92,106,0.1); color: var(--red);
+  border: 1px solid rgba(255,92,106,0.2);
+}
+.btn-stop:hover { background: rgba(255,92,106,0.2); }
+.btn-stop:disabled { opacity: 0.3; cursor: not-allowed; }
+
+.btn-ghost {
+  background: var(--surface2); color: var(--text2);
+  border: 1px solid var(--border2);
+}
+.btn-ghost:hover { background: var(--surface3); color: var(--text); }
+.btn-ghost:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.btn-mic {
+  background: var(--blue-dim); color: var(--blue);
+  border: 1px solid rgba(59,158,255,0.25);
+}
+.btn-mic:hover { background: rgba(59,158,255,0.18); }
+.btn-mic.on {
+  background: var(--blue); color: #fff; border-color: var(--blue);
+  animation: mic-glow 2s ease-in-out infinite;
+  box-shadow: 0 0 20px rgba(59,158,255,0.35);
+}
+@keyframes mic-glow { 0%,100%{box-shadow:0 0 12px rgba(59,158,255,0.3)} 50%{box-shadow:0 0 24px rgba(59,158,255,0.6)} }
+
+/* ─── RIGHT PANEL COMPONENTS ─────────────────────── */
+.hearing-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px 16px; flex-shrink: 0;
+}
+.card-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em; color: var(--text3); margin-bottom: 8px; }
+.hearing-text { font-size: 16px; color: var(--text); line-height: 1.55; min-height: 42px; }
+.hearing-text .interim { color: var(--text3); font-style: italic; }
+
+.simple-box {
+  flex: 1; min-height: 0;
+  background: rgba(59,158,255,0.04); border: 1px solid rgba(59,158,255,0.12);
+  border-radius: var(--radius); padding: 14px 18px;
+  display: flex; flex-direction: column; gap: 8px; overflow: hidden;
+}
+.simple-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em; color: rgba(59,158,255,0.4); }
+.simple-text {
+  font-size: 26px; font-weight: 700; color: var(--blue); letter-spacing: -0.03em;
+  flex: 1; display: flex; align-items: center; overflow: hidden;
+  transition: color 0.3s;
+}
+.simple-text.flash { color: #7ec8ff; }
+
+.info-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 12px 14px;
+  font-size: 11px; color: var(--text2); line-height: 1.65; flex-shrink: 0;
+}
+.info-card b { color: var(--text2); font-weight: 600; }
+
+/* ─── LOG ─────────────────────────────────────────── */
+.log {
+  background: rgba(5,8,13,0.8); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 7px 12px;
+  flex-shrink: 0; max-height: 66px; overflow-y: auto;
+}
+.log-line { font-family: var(--mono); font-size: 10px; padding: 1px 0; line-height: 1.5; }
+.log-line.ok   { color: var(--green); }
+.log-line.err  { color: var(--red); }
+.log-line.info { color: var(--text3); }
+.log-line.warn { color: var(--amber); }
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+/* ─── LOADING OVERLAY ────────────────────────────── */
+.overlay {
+  position: fixed; inset: 0; z-index: 100;
+  background: var(--bg); display: flex; align-items: center; justify-content: center;
+  flex-direction: column; gap: 16px;
+  animation: fade-overlay 0.4s ease 0.8s forwards;
+}
+@keyframes fade-overlay { to { opacity: 0; pointer-events: none; } }
+.overlay-logo { font-size: 52px; animation: bounce-in 0.5s cubic-bezier(0.34,1.56,0.64,1); }
+@keyframes bounce-in { 0%{transform:scale(0);opacity:0} 100%{transform:scale(1);opacity:1} }
+.overlay-name { font-size: 28px; font-weight: 700; letter-spacing: -0.03em;
+  background: linear-gradient(90deg, var(--green), var(--blue)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.overlay-sub { font-size: 13px; color: var(--text2); }
+</style>
+</head>
+<body>
+
+<!-- Boot splash -->
+<div class="overlay" id="overlay">
+  <div class="overlay-logo">🤟</div>
+  <div class="overlay-name">SilentBridge</div>
+  <div class="overlay-sub">Real-time Sign Language Interpreter · Powered by Gemini Live API</div>
+</div>
+
+<div class="app">
+
+  <!-- HEADER -->
+  <header class="header">
+    <div class="brand">
+      <div class="brand-icon">🤟</div>
+      <span class="brand-name">SilentBridge</span>
+    </div>
+    <span class="pill pill-purple">Gemini 2.0 Flash</span>
+    <span class="pill pill-green">Live API</span>
+    <span class="pill pill-blue">Cloud Run</span>
+    <div class="conn-status">
+      <div class="dot" id="dot"></div>
+      <span id="conn-text">Disconnected</span>
+    </div>
+  </header>
+
+  <!-- CONFIG BANNER -->
+  <div class="config-banner" id="cfg-banner">
+    <span class="config-label">⚙ Setup</span>
+    <input class="config-input" id="inp-backend" type="text" placeholder="Cloud Run URL  e.g. https://silentbridge-xxxx-uc.a.run.app" />
+    <input class="config-input" id="inp-apikey"  type="password" placeholder="Gemini API key  (aistudio.google.com)" />
+    <button class="btn-go" onclick="saveConfig()" style="padding:6px 14px;font-size:12px">Save</button>
+    <span style="font-size:10px;color:var(--text3);margin-left:4px">Key stored in browser only</span>
+  </div>
+
+  <!-- MAIN -->
+  <div class="main">
+
+    <!-- ── LEFT: DEAF USER SIGNS ────────────────── -->
+    <div class="panel panel-left">
+      <div class="panel-title">
+        <div class="panel-title-bar bar-green"></div>
+        Deaf user — Sign to speak
+        <span class="panel-hint">Webcam → Gemini Live → Voice out</span>
+      </div>
+
+      <!-- Video -->
+      <div class="video-wrap">
+        <video id="webcam" autoplay muted playsinline></video>
+        <div class="scan-beam" id="beam"></div>
+        <div class="corner tl"></div><div class="corner tr"></div>
+        <div class="corner bl"></div><div class="corner br"></div>
+        <div class="live-badge" id="live-badge"><div class="live-dot"></div> LIVE</div>
+        <div class="video-empty" id="vid-empty">
+          <div class="video-empty-icon">📷</div>
+          <div class="video-empty-text">Camera starts when session begins</div>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="ctrl-row">
+        <button class="btn-go" id="btn-start" onclick="startSession()">▶ Start session</button>
+        <button class="btn-stop" id="btn-stop" onclick="stopSession()" disabled>■ Stop</button>
+        <button class="btn-ghost" id="btn-mute" onclick="toggleMute()" disabled title="Mute/unmute TTS">🔊</button>
+      </div>
+
+      <!-- Translation output -->
+      <div class="trans-box">
+        <div class="trans-label">Live translation — spoken aloud to hearing person</div>
+        <div class="trans-text" id="trans-out">
+          <span style="color:var(--text3);font-weight:400;font-size:20px">Waiting for signs...</span>
+        </div>
+        <div class="trans-footer">
+          <div class="speak-ring" id="speak-ring">
+            <div class="wave"><span></span><span></span><span></span><span></span></div>
+            Speaking aloud...
+          </div>
+          <span class="frame-ctr" id="frame-ctr"></span>
+        </div>
+      </div>
+
+      <!-- Log -->
+      <div class="log" id="log"></div>
+    </div>
+
+    <!-- ── RIGHT: HEARING PERSON SPEAKS ─────────── -->
+    <div class="panel panel-right">
+      <div class="panel-title">
+        <div class="panel-title-bar bar-blue"></div>
+        Hearing person — Speak to deaf
+        <span class="panel-hint">Voice → Gemini → Screen text</span>
+      </div>
+
+      <!-- Heard speech -->
+      <div class="hearing-card">
+        <div class="card-label">Hearing person is saying</div>
+        <div class="hearing-text" id="hear-out">
+          <span style="color:var(--text3)">Press "Listen" and speak naturally...</span>
+        </div>
+      </div>
+
+      <!-- Microphone controls -->
+      <div class="ctrl-row">
+        <button class="btn-mic" id="btn-mic" onclick="toggleListen()">
+          <span id="mic-ico">🎤</span>
+          <span id="mic-lbl">Listen to hearing person</span>
+        </button>
+        <button class="btn-ghost" onclick="clearRight()">Clear</button>
+      </div>
+
+      <!-- Simplified text for deaf user -->
+      <div class="simple-box">
+        <div class="simple-label">Gemini simplified — deaf user reads this</div>
+        <div class="simple-text" id="simple-out">
+          <span style="color:rgba(59,158,255,0.2);font-size:17px;font-weight:400">
+            Gemini will simplify speech into clear text...
+          </span>
+        </div>
+      </div>
+
+      <!-- Info -->
+      <div class="info-card">
+        <b>Architecture:</b> Webcam frames → Cloud Run (FastAPI + google-genai SDK) → Gemini Live API →
+        real-time text interpretation → Web Speech TTS.<br>
+        Reverse: Microphone → Web Speech STT → Cloud Run → Gemini 2.0 Flash simplify → screen display.
+        <br><br>
+        <b>Built for:</b> Gemini Live Agent Challenge · Live Agent category · #GeminiLiveAgentChallenge
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════
+   CONFIG & STATE
+════════════════════════════════════════════════════ */
+let BACKEND = localStorage.getItem('sb_backend') || '';
+let API_KEY  = localStorage.getItem('sb_apikey')  || '';
+let muted    = false;
+
+// Auto-detect backend if hosted on Cloud Run
+if (!BACKEND && !window.location.hostname.includes('localhost') && !window.location.hostname.includes('127.')) {
+  BACKEND = window.location.origin;
+}
+
+document.getElementById('inp-backend').value = BACKEND;
+document.getElementById('inp-apikey').value  = API_KEY;
+if (BACKEND || API_KEY) document.getElementById('cfg-banner').classList.add('hidden');
+
+function saveConfig() {
+  BACKEND  = document.getElementById('inp-backend').value.trim().replace(/\/$/, '');
+  API_KEY  = document.getElementById('inp-apikey').value.trim();
+  if (BACKEND) localStorage.setItem('sb_backend', BACKEND);
+  if (API_KEY)  localStorage.setItem('sb_apikey',  API_KEY);
+  document.getElementById('cfg-banner').classList.add('hidden');
+  log('Config saved ✓', 'ok');
+}
+
+let ws           = null;
+let stream       = null;
+let frameTimer   = null;
+let recognition  = null;
+let listening    = false;
+let frameCount   = 0;
+let lastText     = '';
+let sessionActive = false;
+
+const canvas = document.createElement('canvas');
+const ctx    = canvas.getContext('2d');
+
+/* ═══════════════════════════════════════════════════
+   UTILS
+════════════════════════════════════════════════════ */
+function log(msg, type = 'info') {
+  const el = document.getElementById('log');
+  const d  = document.createElement('div');
+  d.className = `log-line ${type}`;
+  d.textContent = `${new Date().toLocaleTimeString('en', { hour12: false })}  ${msg}`;
+  el.appendChild(d);
+  el.scrollTop = el.scrollHeight;
+  while (el.children.length > 30) el.removeChild(el.firstChild);
+}
+
+function setConn(state) {
+  document.getElementById('dot').className = 'dot ' + state;
+  const map = { '': 'Disconnected', connecting: 'Connecting...', connected: 'Gemini Live — Active', error: 'Connection error' };
+  document.getElementById('conn-text').textContent = map[state] || 'Disconnected';
+}
+
+function onReady() {
+  log('Gemini Live ready — start signing! ✓', 'ok');
+  setConn('connected');
+  document.getElementById('btn-stop').disabled  = false;
+  document.getElementById('btn-mute').disabled  = false;
+  document.getElementById('beam').classList.add('on');
+  document.getElementById('live-badge').classList.add('on');
+  startFrames();
+  sessionActive = true;
+}
+
+/* ═══════════════════════════════════════════════════
+   SESSION START
+════════════════════════════════════════════════════ */
+async function startSession() {
+  if (!BACKEND && !API_KEY) {
+    document.getElementById('cfg-banner').classList.remove('hidden');
+    alert('Please enter your Cloud Run backend URL or Gemini API key.');
+    return;
+  }
+  document.getElementById('btn-start').disabled = true;
+  log('Requesting camera access...', 'info');
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+      audio: false
+    });
+    const vid = document.getElementById('webcam');
+    vid.srcObject = stream;
+    document.getElementById('vid-empty').classList.add('hidden');
+    log('Camera ready ✓', 'ok');
+  } catch (e) {
+    log('Camera error: ' + e.message, 'err');
+    document.getElementById('btn-start').disabled = false;
+    return;
+  }
+
+  setConn('connecting');
+
+  // Choose WebSocket endpoint
+  const wsUrl = BACKEND
+    ? BACKEND.replace(/^https/, 'wss').replace(/^http/, 'ws') + '/ws/interpret'
+    : `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${API_KEY}`;
+
+  log(`Connecting to ${BACKEND ? 'Cloud Run backend' : 'Gemini (direct mode)'}...`, 'info');
+  connect(wsUrl);
+}
+
+function connect(url) {
+  ws = new WebSocket(url);
+
+  ws.onopen = () => {
+    log('WebSocket open ✓', 'ok');
+    if (!BACKEND) {
+      // Direct mode — send Gemini setup manually
+      ws.send(JSON.stringify({
+        setup: {
+          model: 'models/gemini-2.0-flash-exp',
+          system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          generation_config: { response_modalities: ['TEXT'], temperature: 0.1, max_output_tokens: 60 }
+        }
+      }));
+    }
+  };
+
+  ws.onmessage = (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      // Backend protocol
+      if (d.type === 'ready')       { onReady(); return; }
+      if (d.type === 'translation') { showTranslation(d.text); return; }
+      if (d.type === 'error')       { log('Server: ' + d.message, 'err'); return; }
+      // Direct Gemini protocol
+      if (d.setupComplete)          { onReady(); return; }
+      const parts = d?.serverContent?.modelTurn?.parts;
+      if (parts) {
+        const t = parts.map(p => p.text || '').join('').trim();
+        if (t && t !== '[waiting]') showTranslation(t);
+      }
+    } catch (_) {}
+  };
+
+  ws.onerror = () => { log('WebSocket error — check URL / API key', 'err'); setConn('error'); };
+  ws.onclose = (e) => {
+    if (sessionActive) {
+      log(`Connection closed (${e.code})`, 'info');
+      setConn('');
+      stopFrames();
+      document.getElementById('beam').classList.remove('on');
+      document.getElementById('live-badge').classList.remove('on');
+      document.getElementById('btn-stop').disabled  = true;
+      document.getElementById('btn-mute').disabled  = true;
+      document.getElementById('btn-start').disabled = false;
+      sessionActive = false;
+    }
+  };
+}
+
+/* ═══════════════════════════════════════════════════
+   FRAME CAPTURE
+════════════════════════════════════════════════════ */
+function startFrames() {
+  const vid = document.getElementById('webcam');
+  canvas.width = 640; canvas.height = 480;
+
+  frameTimer = setInterval(() => {
+    if (!ws || ws.readyState !== WebSocket.OPEN || vid.readyState < 2) return;
+    ctx.drawImage(vid, 0, 0, 640, 480);
+    const b64 = canvas.toDataURL('image/jpeg', 0.6).split(',')[1];
+
+    const payload = BACKEND
+      ? JSON.stringify({ type: 'frame', data: b64 })
+      : JSON.stringify({ realtime_input: { media_chunks: [{ mime_type: 'image/jpeg', data: b64 }] } });
+
+    try {
+      ws.send(payload);
+      frameCount++;
+      if (frameCount % 10 === 0) document.getElementById('frame-ctr').textContent = frameCount + ' frames';
+    } catch (_) {}
+  }, 900); // ~1.1fps — perfect for sign language
+}
+
+function stopFrames() {
+  if (frameTimer) { clearInterval(frameTimer); frameTimer = null; }
+}
+
+/* ═══════════════════════════════════════════════════
+   TRANSLATION DISPLAY + TTS
+════════════════════════════════════════════════════ */
+function showTranslation(text) {
+  if (text === lastText) return;
+  lastText = text;
+
+  const el = document.getElementById('trans-out');
+  el.textContent = text;
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 500);
+
+  log(`Interpreted: "${text}"`, 'ok');
+  if (!muted) speak(text);
+}
+
+function speak(text) {
+  if (!text || text.length < 2) return;
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-US'; u.rate = 0.92; u.pitch = 1.05; u.volume = 1.0;
+  const vv = window.speechSynthesis.getVoices();
+  const pv = vv.find(v => /Google|Samantha|Natural/.test(v.name));
+  if (pv) u.voice = pv;
+  const ring = document.getElementById('speak-ring');
+  ring.classList.add('on');
+  u.onend = () => ring.classList.remove('on');
+  u.onerror = () => ring.classList.remove('on');
+  window.speechSynthesis.speak(u);
+}
+
+function toggleMute() {
+  muted = !muted;
+  document.getElementById('btn-mute').textContent = muted ? '🔇' : '🔊';
+  if (muted) window.speechSynthesis.cancel();
+  log(muted ? 'TTS muted' : 'TTS unmuted', 'info');
+}
+
+/* ═══════════════════════════════════════════════════
+   STOP
+════════════════════════════════════════════════════ */
+function stopSession() {
+  sessionActive = false;
+  stopFrames();
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  document.getElementById('webcam').srcObject = null;
+  document.getElementById('vid-empty').classList.remove('hidden');
+  document.getElementById('beam').classList.remove('on');
+  document.getElementById('live-badge').classList.remove('on');
+  document.getElementById('speak-ring').classList.remove('on');
+  document.getElementById('btn-start').disabled = false;
+  document.getElementById('btn-stop').disabled  = true;
+  document.getElementById('btn-mute').disabled  = true;
+  document.getElementById('frame-ctr').textContent = '';
+  window.speechSynthesis.cancel();
+  setConn('');
+  frameCount = 0; lastText = '';
+  log('Session ended', 'info');
+}
+
+/* ═══════════════════════════════════════════════════
+   HEARING SIDE — STT
+════════════════════════════════════════════════════ */
+function toggleListen() {
+  listening ? stopListen() : startListen();
+}
+
+function startListen() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert('Speech recognition requires Chrome browser.'); return; }
+
+  recognition = new SR();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = 'en-US';
+
+  let finalT = '';
+  recognition.onstart = () => {
+    listening = true;
+    document.getElementById('btn-mic').classList.add('on');
+    document.getElementById('mic-lbl').textContent = 'Listening...  (click to stop)';
+    document.getElementById('mic-ico').textContent = '🔴';
+    log('Microphone active', 'ok');
+  };
+
+  recognition.onresult = (e) => {
+    finalT = ''; let interim = '';
+    for (let i = 0; i < e.results.length; i++) {
+      if (e.results[i].isFinal) finalT += e.results[i][0].transcript;
+      else interim += e.results[i][0].transcript;
+    }
+    const display = finalT || interim;
+    if (display) {
+      document.getElementById('hear-out').innerHTML =
+        `<span class="final">${finalT}</span><span class="interim"> ${interim}</span>`;
+      if (finalT.trim()) simplify(finalT.trim());
+    }
+  };
+
+  recognition.onerror = (e) => { log('Mic: ' + e.error, 'err'); stopListen(); };
+  recognition.onend   = () => { if (listening) try { recognition.start(); } catch (_) {} };
+  recognition.start();
+}
+
+function stopListen() {
+  listening = false;
+  if (recognition) { recognition.onend = null; recognition.stop(); recognition = null; }
+  document.getElementById('btn-mic').classList.remove('on');
+  document.getElementById('mic-lbl').textContent = 'Listen to hearing person';
+  document.getElementById('mic-ico').textContent = '🎤';
+  log('Microphone stopped', 'info');
+}
+
+function clearRight() {
+  document.getElementById('hear-out').innerHTML   = '<span style="color:var(--text3)">Press "Listen" and speak naturally...</span>';
+  document.getElementById('simple-out').innerHTML = '<span style="color:rgba(59,158,255,0.2);font-size:17px;font-weight:400">Gemini will simplify speech into clear text...</span>';
+}
+
+/* ═══════════════════════════════════════════════════
+   SIMPLIFY VIA BACKEND OR DIRECT API
+════════════════════════════════════════════════════ */
+async function simplify(text) {
+  if (!text) return;
+  try {
+    let result;
+    if (BACKEND) {
+      const r = await fetch(BACKEND + '/simplify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      const d = await r.json();
+      result = d.simplified;
+    } else {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${API_KEY}`,
+        {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text:
+              `Hearing person said: "${text}"\nSimplify to max 10 plain English words for a deaf person to read. Output ONLY the simplified text.`
+            }]}],
+            generationConfig: { temperature: 0.1, maxOutputTokens: 40 }
+          })
+        }
+      );
+      const d = await r.json();
+      result = d?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    }
+    if (result) {
+      const el = document.getElementById('simple-out');
+      el.textContent = result;
+      el.classList.add('flash');
+      setTimeout(() => el.classList.remove('flash'), 500);
+      log(`Simplified: "${result}"`, 'ok');
+    }
+  } catch (e) { log('Simplify error: ' + e.message, 'err'); }
+}
+
+/* ═══════════════════════════════════════════════════
+   SYSTEM PROMPT (used in direct/fallback mode)
+════════════════════════════════════════════════════ */
+const SYSTEM_PROMPT = `You are SilentBridge, a real-time ASL interpreter.
+Watch the webcam. Output ONLY the English translation of any hand signs you see.
+If no signing: output [waiting]. Max 8 words. No explanations.`;
+
+/* ═══════════════════════════════════════════════════
+   INIT
+════════════════════════════════════════════════════ */
+window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+window.speechSynthesis.getVoices();
+log('SilentBridge ready · Enter config above and press Start ▶', 'info');
+document.addEventListener('keydown', e => { if (e.key === 'Escape') stopSession(); });
+</script>
+</body>
+</html>
